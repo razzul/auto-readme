@@ -1,5 +1,5 @@
 const esbuild = require("esbuild");
-const { pushExtensionToIdx } = require("./idx-push");
+// const { pushExtensionToIdx } = require("./idx-push");
 const dotenv = require('dotenv');
 
 const production = process.argv.includes('--production');
@@ -24,7 +24,7 @@ const esbuildProblemMatcherPlugin = {
         console.error(`    ${location.file}:${location.line}:${location.column}:`);
       });
       console.log('[watch] build finished');
-      pushExtensionToIdx();
+      // pushExtensionToIdx();
     });
   },
 };

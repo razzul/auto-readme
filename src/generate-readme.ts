@@ -2,13 +2,20 @@ import { GoogleGenerativeAI } from "@google/generative-ai";
 import { isText } from 'istextorbinary';
 import * as path from 'path';
 import * as vscode from 'vscode';
-import { GEMINI_API_KEY } from './config';
 import { GENERATE_README_PROMPT, SUMMARIZE_FILE_PROMPT } from './prompts';
 
-const genAI = new GoogleGenerativeAI(GEMINI_API_KEY);
-const model = genAI.getGenerativeModel({ model: "gemini-pro" });
-
 const MAX_TEXT_FILES = 30;
+
+export async function validateApiKey(apiKey: string, modelName: string): Promise<boolean> {
+  try {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const model = genAI.getGenerativeModel({ model: modelName });
+    await model.generateContent('test');
+    return true;
+  } catch (e: any) {
+    return !e.message.includes('API key not valid');
+  }
+}
 
 /**
  * A simple agent that generates a README.md for the given folder, using AI. This is a trivial agent
@@ -16,77 +23,104 @@ const MAX_TEXT_FILES = 30;
  * the folder and then the summaries of all the files. It then puts this in a README.md in that
  * folder.
  */
-export async function createFolderReadme(folder: vscode.Uri) {
-  let readmeUri = vscode.Uri.joinPath(folder, 'README.md');
+export async function createFolderReadme(folder: vscode.Uri, apiKey: string) {
+  try {
+    const config = vscode.workspace.getConfiguration('readmeagent');
+    const modelName = config.get<string>('geminiModel') || 'gemini-1.5-flash';
 
-  // Collect files
-  let allFiles = await collectTargetFiles(folder);
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const model = genAI.getGenerativeModel({ model: modelName });
 
-  // See if there's already a README, if so, abort and open the file for editing.
-  if (allFiles.find(f => f.path === readmeUri.path)) {
-    vscode.commands.executeCommand('vscode.open', readmeUri);
-    vscode.window.showInformationMessage('This directory already has a README.md file');
-    return;
-  }
+    let readmeUri = vscode.Uri.joinPath(folder, 'README.md');
 
-  // Start a long-running operation, shown and updated via a notification.
-  await vscode.window.withProgress({
-    location: vscode.ProgressLocation.Notification,
-    cancellable: true,
-    title: `Creating README for "${path.basename(folder.path)}" folder`,
-  }, async (progress, token) => {
-    // Filter binary files
-    let textFiles = await filterOnlyTextFiles(allFiles);
+    // Collect files
+    let allFiles = await collectTargetFiles(folder);
 
-    // Abort if there are more than a reasonable maximum
-    if (textFiles.length > MAX_TEXT_FILES) {
-      throw new Error(`For this demo, a maximum of ${MAX_TEXT_FILES} files per folder is supported`);
-    }
-
-    let errors: string[] = [];
-    let fileSummaries: { filename: string, summary: string }[] = [];
-
-    // Iteratively summarize each file
-    for (let [index, file] of textFiles.entries()) {
-      if (token.isCancellationRequested) throw new Error('Cancelled');
-      let relativePath = path.relative(folder.path, file.path);
-      let bytes = await vscode.workspace.fs.readFile(file);
-      let textContent = new TextDecoder().decode(bytes);
-      progress.report({ message: `Summarizing text file ${index + 1} of ${textFiles.length}: ${relativePath}` });
-      try {
-        let summary = await generateText(SUMMARIZE_FILE_PROMPT({
-          filename: relativePath,
-          content: textContent
-        }));
-        fileSummaries.push({ filename: relativePath, summary });
-      } catch {
-        errors.push(`File ${relativePath} couldn't be summarized`);
-      }
-    }
-
-    if (token.isCancellationRequested) throw new Error('Cancelled');
-    progress.report({ message: 'Summarizing' });
-
-    // Generate a README of the summaries
-    let readmeContent = '';
-    try {
-      readmeContent = await generateText(GENERATE_README_PROMPT({
-        folderName: path.basename(folder.path),
-        fileSummaries,
-      }));
-      readmeContent = readmeContent.trim();
-    } catch (e) {
-      vscode.window.showInformationMessage(`Error generating a README: ${e}`);
+    // See if there's already a README, if so, abort and open the file for editing.
+    if (allFiles.find(f => f.path === readmeUri.path)) {
+      vscode.commands.executeCommand('vscode.open', readmeUri);
+      vscode.window.showInformationMessage('This directory already has a README.md file');
       return;
     }
 
-    if (token.isCancellationRequested) throw new Error('Cancelled');
-    await vscode.workspace.fs.writeFile(readmeUri, new TextEncoder().encode(readmeContent));
+    // Start a long-running operation, shown and updated via a notification.
+    await vscode.window.withProgress({
+      location: vscode.ProgressLocation.Notification,
+      cancellable: true,
+      title: `Creating README for \"${path.basename(folder.path)}\" folder`,
+    }, async (progress, token) => {
+      // Filter binary files
+      let textFiles = await filterOnlyTextFiles(allFiles);
 
-    await vscode.commands.executeCommand('vscode.open', readmeUri);
-    // await vscode.commands.executeCommand("markdown.showPreview", readmeUri);
-    vscode.window.showInformationMessage(`Generated README for folder: ${path.basename(folder.path)}`);
-  });
+      // Abort if there are more than a reasonable maximum
+      if (textFiles.length > MAX_TEXT_FILES) {
+        throw new Error(`For this demo, a maximum of ${MAX_TEXT_FILES} files per folder is supported`);
+      }
+
+      let errors: string[] = [];
+      let fileSummaries: { filename: string, summary: string }[] = [];
+
+      // Iteratively summarize each file
+      for (let [index, file] of textFiles.entries()) {
+        if (token.isCancellationRequested) {
+          throw new Error('Cancelled');
+        }
+        let relativePath = path.relative(folder.path, file.path);
+        let bytes = await vscode.workspace.fs.readFile(file);
+        let textContent = new TextDecoder().decode(bytes);
+        progress.report({ message: `Summarizing text file ${index + 1} of ${textFiles.length}: ${relativePath}` });
+        try {
+          let summary = await generateText(model, SUMMARIZE_FILE_PROMPT({
+            filename: relativePath,
+            content: textContent
+          }));
+          fileSummaries.push({ filename: relativePath, summary });
+        } catch (e: any) {
+          if (e.message.includes("API key not valid")) {
+            throw e;
+          }
+          errors.push(`File ${relativePath} couldn\'t be summarized`);
+        }
+      }
+
+      if (token.isCancellationRequested) {
+        throw new Error('Cancelled');
+      }
+      progress.report({ message: 'Summarizing' });
+
+      // Generate a README of the summaries
+      let readmeContent = '';
+      try {
+        readmeContent = await generateText(model, GENERATE_README_PROMPT({
+          folderName: path.basename(folder.path),
+          fileSummaries,
+        }));
+        readmeContent = readmeContent.trim();
+      } catch (e: any) {
+        if (e.message.includes("API key not valid")) {
+          throw e;
+        }
+        throw new Error(`Error generating a README: ${e.message}`);
+      }
+
+      if (token.isCancellationRequested) {
+        throw new Error('Cancelled');
+      }
+      await vscode.workspace.fs.writeFile(readmeUri, new TextEncoder().encode(readmeContent));
+
+      await vscode.commands.executeCommand('vscode.open', readmeUri);
+      // await vscode.commands.executeCommand("markdown.showPreview", readmeUri);
+      vscode.window.showInformationMessage(`Generated README for folder: ${path.basename(folder.path)}`);
+    });
+  } catch (e: any) {
+    if (e.message.includes("API key not valid")) {
+      vscode.window.showErrorMessage(
+        'Invalid Gemini API Key. Please run `READMEFY: Add/Update API Key` to fix.',
+      );
+    } else {
+      vscode.window.showErrorMessage(`Error generating a README: ${e.message}`);
+    }
+  }
 }
 
 /**
@@ -122,7 +156,7 @@ async function filterOnlyTextFiles(files: vscode.Uri[]): Promise<vscode.Uri[]> {
   return textFiles;
 }
 
-async function generateText(prompt: string): Promise<string> {
+async function generateText(model: any, prompt: string): Promise<string> {
   console.log(prompt);
   const result = await model.generateContent(prompt);
   const response = await result.response;
