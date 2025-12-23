@@ -1,4 +1,3 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
 import { isText } from 'istextorbinary';
 import * as path from 'path';
 import * as vscode from 'vscode';
@@ -6,11 +5,19 @@ import { GENERATE_README_PROMPT, SUMMARIZE_FILE_PROMPT } from './prompts';
 
 const MAX_TEXT_FILES = 30;
 
+interface GeminiResponse {
+  candidates: {
+    content: {
+      parts: {
+        text: string;
+      }[];
+    };
+  }[];
+}
+
 export async function validateApiKey(apiKey: string, modelName: string): Promise<boolean> {
   try {
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: modelName });
-    await model.generateContent('test');
+    await generateText(apiKey, modelName, 'test');
     return true;
   } catch (e: any) {
     return !e.message.includes('API key not valid');
@@ -26,10 +33,7 @@ export async function validateApiKey(apiKey: string, modelName: string): Promise
 export async function createFolderReadme(folder: vscode.Uri, apiKey: string) {
   try {
     const config = vscode.workspace.getConfiguration('readmeagent');
-    const modelName = config.get<string>('geminiModel') || 'gemini-1.5-flash';
-
-    const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({ model: modelName });
+    const modelName = config.get<string>('geminiModel') || 'gemini-2.5-flash';
 
     let readmeUri = vscode.Uri.joinPath(folder, 'README.md');
 
@@ -70,7 +74,7 @@ export async function createFolderReadme(folder: vscode.Uri, apiKey: string) {
         let textContent = new TextDecoder().decode(bytes);
         progress.report({ message: `Summarizing text file ${index + 1} of ${textFiles.length}: ${relativePath}` });
         try {
-          let summary = await generateText(model, SUMMARIZE_FILE_PROMPT({
+          let summary = await generateText(apiKey, modelName, SUMMARIZE_FILE_PROMPT({
             filename: relativePath,
             content: textContent
           }));
@@ -91,7 +95,7 @@ export async function createFolderReadme(folder: vscode.Uri, apiKey: string) {
       // Generate a README of the summaries
       let readmeContent = '';
       try {
-        readmeContent = await generateText(model, GENERATE_README_PROMPT({
+        readmeContent = await generateText(apiKey, modelName, GENERATE_README_PROMPT({
           folderName: path.basename(folder.path),
           fileSummaries,
         }));
@@ -115,7 +119,7 @@ export async function createFolderReadme(folder: vscode.Uri, apiKey: string) {
   } catch (e: any) {
     if (e.message.includes("API key not valid")) {
       vscode.window.showErrorMessage(
-        'Invalid Gemini API Key. Please run `READMEFY: Add/Update API Key` to fix.',
+        'Invalid Gemini API Key. Please configure the API Key in the settings.',
       );
     } else {
       vscode.window.showErrorMessage(`Error generating a README: ${e.message}`);
@@ -156,9 +160,31 @@ async function filterOnlyTextFiles(files: vscode.Uri[]): Promise<vscode.Uri[]> {
   return textFiles;
 }
 
-async function generateText(model: any, prompt: string): Promise<string> {
-  console.log(prompt);
-  const result = await model.generateContent(prompt);
-  const response = await result.response;
-  return response.text();
+async function generateText(apiKey: string, modelName: string, prompt: string): Promise<string> {
+  const url = `https://generativelanguage.googleapis.com/v1/models/${modelName}:generateContent?key=${apiKey}`;
+
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [
+        {
+          parts: [{ text: prompt }]
+        }
+      ]
+    })
+  });
+
+  if (!res.ok) {
+    throw new Error(await res.text());
+  }
+
+  const json = await res.json() as GeminiResponse;
+  let text = json.candidates[0].content.parts[0].text;
+  
+  // Clean up the response text
+  text = text.replace(/^```markdown/i, '');
+  text = text.replace(/```$/, '');
+
+  return text.trim();
 }

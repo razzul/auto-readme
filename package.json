@@ -3,7 +3,7 @@
   "displayName": "READMEFY",
   "publisher": "developer-rajul",
   "description": "An IDE extension that generates a README for a folder with AI",
-  "version": "0.1.0",
+  "version": "0.1.8",
   "icon": "images/logo.png",
   "repository": {
     "type": "git",
@@ -32,20 +32,20 @@
         "title": "READMEFY: Generate README.md for Folder"
       },
       {
-        "command": "readmeagent.addApiKey",
-        "title": "READMEFY: Add/Update API Key"
-      },
-      {
-        "command": "readmeagent.chooseApiModel",
-        "title": "READMEFY: Choose API Model"
+        "command": "readmeagent.validateApiKey",
+        "title": "READMEFY: Validate API Key"
       }
     ],
     "configuration": {
       "title": "READMEFY",
       "properties": {
+        "readmeagent.geminiApiKey": {
+          "type": "string",
+          "description": "The Gemini API Key to use for generating READMEs."
+        },
         "readmeagent.geminiModel": {
           "type": "string",
-          "default": "gemini-1.5-flash",
+          "default": "gemini-2.5-flash",
           "description": "The Gemini model to use for generating READMEs."
         }
       }
@@ -61,7 +61,7 @@
     "lint": "eslint src --ext ts"
   },
   "devDependencies": {
-    "@google/generative-ai": "^0.12.0",
+    "@google/generative-ai": "^0.15.0",
     "@types/node": "18.x",
     "@types/vscode": "^1.83.1",
     "@typescript-eslint/eslint-plugin": "^7.7.1",
